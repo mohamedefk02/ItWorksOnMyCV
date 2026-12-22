@@ -1,0 +1,99 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cvtailor-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cvtailor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cvtailor_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-cvtailor}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cvtailor} -d ${POSTGRES_DB:-cvtailor}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - cvtailor_app
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: cvtailor-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      API_PORT: 8080
+      DATABASE_URL: postgres://${POSTGRES_USER:-cvtailor}:${POSTGRES_PASSWORD:-cvtailor_dev_password}@postgres:5432/${POSTGRES_DB:-cvtailor}?sslmode=disable
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      DATA_DIR: /data
+      COMPILER_URL: ${COMPILER_URL:-http://compiler:8090}
+      AUTO_MIGRATE: ${AUTO_MIGRATE:-true}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@local.test}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change_me_in_env}
+      SESSION_SECRET: ${SESSION_SECRET:-dev_only_replace_in_production}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL_FAST: ${GEMINI_MODEL_FAST:-gemini-2.5-flash}
+      GEMINI_MODEL_REASONING: ${GEMINI_MODEL_REASONING:-gemini-2.5-pro}
+      SEARCH_PROVIDER: ${SEARCH_PROVIDER:-tavily}
+      SEARCH_API_KEY: ${SEARCH_API_KEY:-}
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      - app_data:/data
+    networks:
+      - cvtailor_app
+      - cvtailor_compiler
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    container_name: cvtailor-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    ports:
+      - "3000:3000"
+    networks:
+      - cvtailor_app
+
+  compiler:
+    build:
+      context: ./compiler
+      dockerfile: Dockerfile
+    container_name: cvtailor-compiler
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp/builds:rw,noexec,nosuid,size=256m,uid=10002,gid=10002,mode=0700
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - cvtailor_compiler
+
+volumes:
+  postgres_data:
+  app_data:
+
+networks:
+  cvtailor_app:
+    driver: bridge
+  cvtailor_compiler:
+    driver: bridge
+    internal: true
